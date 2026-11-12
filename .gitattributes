@@ -1,0 +1,4 @@
+* text=auto
+# Windows-скрипты должны оставаться с CRLF при любом клонировании
+*.ps1 text eol=crlf
+*.bat text eol=crlf

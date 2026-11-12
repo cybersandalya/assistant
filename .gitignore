@@ -1,0 +1,26 @@
+# окружения и зависимости
+backend/.venv/
+frontend/node_modules/
+__pycache__/
+*.pyc
+
+# сборка и данные
+frontend/dist/
+backend/data/
+
+# локальные настройки
+.env
+
+# веса моделей — их не храним в git
+*.onnx
+*.pth
+*.pt
+*.safetensors
+*.bin
+
+# служебное
+*.log
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
