@@ -1,0 +1,20 @@
+[project]
+name = "assistant-tts-service"
+version = "0.1.0"
+requires-python = ">=3.11,<3.13"
+dependencies = [
+    "f5-tts==1.1.22", "torch", "torchaudio", "soundfile", "psutil",
+    "fastapi>=0.115", "uvicorn>=0.30",
+]
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.uv.sources]
+torch = { index = "pytorch-cpu" }
+torchaudio = { index = "pytorch-cpu" }

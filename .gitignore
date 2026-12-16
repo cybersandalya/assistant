@@ -1,5 +1,18 @@
 # окружения и зависимости
 backend/.venv/
+.pneumonia-venv/
+whisper/.venv/
+wav2lip/
+avatar/*.png
+avatar/*.jpg
+avatar/*.mp4
+whisper/faster-whisper-base/
+f5-tts/.venv/
+f5-tts/voices/*.wav
+f5-tts/voices/*.txt
+.pytest_cache/
+frontend/test-results/
+frontend/playwright-report/
 frontend/node_modules/
 __pycache__/
 *.pyc
@@ -13,6 +26,8 @@ backend/data/
 
 # веса моделей — их не храним в git
 *.onnx
+!backend/models/pneumonia_cnn.onnx
+!backend/models/tuberculosis_cnn.onnx
 *.pth
 *.pt
 *.safetensors

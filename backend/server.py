@@ -9,12 +9,13 @@
 import asyncio
 import shutil
 import time
+from typing import Literal
 from contextlib import asynccontextmanager
 
 import requests
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -23,6 +24,10 @@ import config
 import db
 import ollama_client
 import rag
+import speech
+import vision
+import xray
+import avatar_jobs
 
 TMP_DIR = config.DATA_DIR / "tmp"
 TMP_MAX_AGE = 24 * 3600
@@ -58,6 +63,7 @@ async def lifespan(_app: FastAPI):
     cleanup_tmp()
     try:
         db.init_schema()
+        avatar_jobs.init_jobs()
         log(f"база готова, фрагментов в базе знаний: {db.count_chunks()}")
     except Exception as error:   # шлюз поднимается и без базы, health это покажет
         log(f"база недоступна: {error}")
@@ -71,6 +77,16 @@ app = FastAPI(title="Локальный ассистент", lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"],
                    allow_headers=["*"])
 app.include_router(chats.router)
+app.include_router(speech.router)
+app.include_router(vision.router)
+app.include_router(xray.classifier_router("pneumonia", config.PNEUMONIA_MODEL_PATH))
+app.include_router(xray.classifier_router("tuberculosis", config.TUBERCULOSIS_MODEL_PATH))
+app.include_router(avatar_jobs.router)
+
+
+@app.exception_handler(db.DatabaseUnavailable)
+async def database_unavailable(_request, error):
+    return JSONResponse(status_code=503, content={"detail": str(error)})
 
 
 # --- health ------------------------------------------------------------------
@@ -138,6 +154,8 @@ def health():
 class ChatRequest(BaseModel):
     message: str
     chatId: str | None = None
+    userMessageId: str | None = None
+    mode: Literal["rag", "model"] = "rag"
 
 
 @app.post("/api/chat")
@@ -150,20 +168,39 @@ def chat(body: ChatRequest):
 
     user_message = None
     chat_title = None
+    if body.userMessageId and not body.chatId:
+        raise HTTPException(400, "Для сохранённого сообщения нужен chatId")
     if body.chatId:
         if chats.get_chat(body.chatId) is None:
             raise HTTPException(404, "Чат не найден")
         # Вопрос сохраняем сразу: он не должен пропасть, даже если модель упадёт
-        user_message = chats.serialize_message(chats.add_message(body.chatId, "user", question))
+        if body.userMessageId:
+            saved = chats.get_message(body.chatId, body.userMessageId)
+            if saved is None:
+                raise HTTPException(404, "Сообщение не найдено в этом чате")
+            if saved["role"] != "user" or saved["text"] != question:
+                raise HTTPException(400, "Сохранённое сообщение не совпадает с вопросом")
+            user_message = chats.serialize_message(saved)
+        else:
+            user_message = chats.serialize_message(chats.add_message(body.chatId, "user", question))
         chat_title = chats.set_title_from_question(body.chatId, question)
 
     try:
-        result = rag.rag_answer(question)
+        if body.mode == "rag":
+            result = rag.rag_answer(question)
+        else:
+            started = time.perf_counter()
+            answer = rag.clean_answer(ollama_client.chat(
+                "Ты — полезный собеседник. Отвечай по-русски, кратко, без markdown. "
+                "Используй свои знания. Если не знаешь ответа, скажи об этом.", question))
+            if not answer:
+                raise HTTPException(502, "Модель вернула пустой ответ. Попробуйте ещё раз")
+            elapsed = round(time.perf_counter() - started, 2)
+            result = {"answer": answer, "sources": [], "refused": False,
+                      "timings": {"retrieve": 0, "llm": elapsed, "total": elapsed}}
+        result["mode"] = body.mode
     except ollama_client.OllamaUnavailable as error:
         raise HTTPException(503, str(error))
-    except db.DatabaseUnavailable as error:
-        raise HTTPException(503, str(error))
-
     log(f"вопрос «{question[:60]}» → {result['timings']['total']} с"
         f"{', отказ' if result['refused'] else ''}")
 
@@ -172,7 +209,7 @@ def chat(body: ChatRequest):
         assistant_message = chats.serialize_message(chats.add_message(
             body.chatId, "assistant", result["answer"],
             meta={"sources": result["sources"], "refused": result["refused"],
-                  "timings": result["timings"]},
+                  "timings": result["timings"], "mode": body.mode},
         ))
 
     return {**result, "userMessage": user_message, "assistantMessage": assistant_message,

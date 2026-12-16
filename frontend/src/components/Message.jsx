@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 function formatSeconds(s) {
   return s.toLocaleString('ru-RU', { maximumFractionDigits: 1 }) + ' с'
@@ -19,6 +19,27 @@ function docName(title) {
   return title.replace(/\.txt$/i, '')
 }
 
+function Media({ message }) {
+  const audio = useRef(null)
+  const [blocked, setBlocked] = useState(false)
+  useEffect(() => {
+    setBlocked(false)
+    if (message.autoPlayAudio && audio.current) audio.current.play().catch(() => setBlocked(true))
+  }, [message.audioUrl, message.autoPlayAudio])
+  function exclusivePlay(event) {
+    document.querySelectorAll('audio, video').forEach(node => {
+      if (node !== event.currentTarget) node.pause()
+    })
+  }
+  return <>
+    {message.imageUrl && <img className="message-image" src={message.imageUrl} alt="Прикреплённое изображение" />}
+    {message.audioUrl && <audio ref={audio} onPlay={exclusivePlay} className="message-audio" src={message.audioUrl} controls preload="none"
+      aria-label={message.role === 'user' ? 'Запись вопроса' : 'Озвучка ответа'} />}
+    {blocked && <p className="media-note">Нажмите воспроизведение, чтобы послушать ответ.</p>}
+    {message.videoUrl && <video onPlay={exclusivePlay} className="message-video" src={message.videoUrl} controls playsInline preload="metadata" />}
+  </>
+}
+
 // Таймер ожидания: на процессоре ответ идёт десятки секунд,
 // и пользователю важно видеть, что система не зависла.
 function Waiting({ startedAt }) {
@@ -36,14 +57,14 @@ function Waiting({ startedAt }) {
   )
 }
 
-export default function Message({ message, onRetry }) {
+export default function Message({ message, onRetry, onRegenerateAudio, audioBusy }) {
   const { role, text, pending, error, meta = {} } = message
   const isUser = role === 'user'
 
   if (isUser) {
     return (
       <div className={`msg msg-user${pending ? ' is-pending' : ''}`}>
-        <div className="bubble">{text}</div>
+        <div className="bubble">{text}<Media message={message} /></div>
       </div>
     )
   }
@@ -51,7 +72,7 @@ export default function Message({ message, onRetry }) {
   if (pending) {
     return (
       <div className="msg msg-bot">
-        <div className="bubble"><Waiting startedAt={message.startedAt} /></div>
+        <div className="bubble">{message.phase || <Waiting startedAt={message.startedAt} />}</div>
       </div>
     )
   }
@@ -74,6 +95,11 @@ export default function Message({ message, onRetry }) {
     <div className="msg msg-bot">
       <div className={`bubble${meta.refused ? ' bubble-refused' : ''}`}>
         <div className="msg-text">{text}</div>
+        {meta.mode && <div className="msg-meta">{meta.mode === 'model' ? 'Обычная модель' : 'По базе знаний'}</div>}
+        <Media message={message} />
+        {onRegenerateAudio && text && <button className="btn-ghost small" onClick={onRegenerateAudio} disabled={audioBusy}>Переозвучить</button>}
+        {meta.counts && <div className="sources">{Object.entries(meta.counts).map(([label,count])=><span className="source" key={label}>{count} × {label}</span>)}</div>}
+        {meta.note && <p className="media-note" role="status">{meta.note}</p>}
 
         {groups.length > 0 && (
           <div className="sources" aria-label="Источники">

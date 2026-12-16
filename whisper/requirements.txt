@@ -1,0 +1,8 @@
+faster-whisper>=1.2,<2
+# PyAV 19 удалил metadata_errors, который использует faster-whisper 1.2.
+av>=11,<17
+huggingface-hub>=0.34,<2
+fastapi>=0.115
+uvicorn>=0.30
+python-multipart>=0.0.9
+imageio-ffmpeg>=0.6,<1

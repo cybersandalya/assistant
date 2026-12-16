@@ -25,7 +25,7 @@ def connect():
     except psycopg2.OperationalError as error:
         raise DatabaseUnavailable(
             f"PostgreSQL недоступен ({config.DB_HOST}:{config.DB_PORT}). "
-            f"Запустите контейнер: docker start pgvector"
+            f"Запустите контейнер: docker start {config.DB_CONTAINER}"
         ) from error
 
 

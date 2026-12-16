@@ -12,6 +12,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
 
 import config
 import db
@@ -84,12 +85,19 @@ def get_chat(chat_id: str) -> dict | None:
         return cur.fetchone()
 
 
+def get_message(chat_id: str, message_id: str) -> dict | None:
+    with db.cursor(dict_rows=True) as cur:
+        cur.execute("SELECT * FROM messages WHERE id = %s AND chat_id = %s", (message_id, chat_id))
+        return cur.fetchone()
+
+
 def create_chat(kind: str, title: str = "") -> dict:
     if kind not in KINDS:
         raise HTTPException(400, f"Неизвестный тип чата: {kind}")
 
     with db.cursor(dict_rows=True) as cur:
         if kind == "avatar":
+            cur.execute("SELECT pg_advisory_xact_lock(7231801)")
             cur.execute("SELECT * FROM chats WHERE kind = 'avatar'")
             existing = cur.fetchone()
             if existing:
@@ -146,9 +154,12 @@ def _save_upload(chat_id: str, message_id: str, upload: UploadFile) -> str:
         suffix = guessed.get((upload.content_type or "").split(";")[0], ".bin")
 
     folder = chat_dir(chat_id)
-    folder.mkdir(parents=True, exist_ok=True)
     name = f"{message_id}{suffix}"
-    (folder / name).write_bytes(data)
+    path = (folder / name).resolve()
+    if folder.resolve().parent != config.DATA_DIR.resolve() or path.parent != folder.resolve():
+        raise HTTPException(400, "Некорректный путь медиафайла")
+    folder.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
     return name
 
 
@@ -208,6 +219,8 @@ def post_message(chat_id: str,
         meta_dict = json.loads(meta or "{}")
     except json.JSONDecodeError:
         raise HTTPException(400, "meta должен быть JSON-объектом")
+    if not isinstance(meta_dict, dict):
+        raise HTTPException(400, "meta должен быть JSON-объектом")
 
     message_id = new_id()
     audio_name = _save_upload(chat_id, message_id, audio) if audio else None
@@ -220,11 +233,33 @@ def post_message(chat_id: str,
 
 @router.post("/chats/{chat_id}/messages/{message_id}/audio")
 def attach_audio(chat_id: str, message_id: str, audio: UploadFile = File(...)):
-    name = _save_upload(chat_id, message_id, audio)
     with db.cursor(dict_rows=True) as cur:
+        cur.execute("SELECT * FROM messages WHERE id = %s AND chat_id = %s FOR UPDATE",
+                    (message_id, chat_id))
+        if cur.fetchone() is None:
+            raise HTTPException(404, "Сообщение не найдено")
+        name = _save_upload(chat_id, message_id, audio)
         cur.execute(
             "UPDATE messages SET audio_name = %s WHERE id = %s AND chat_id = %s RETURNING *",
             (name, message_id, chat_id),
+        )
+        row = cur.fetchone()
+    if row is None:
+        raise HTTPException(404, "Сообщение не найдено")
+    return serialize_message(row)
+
+
+class MessageNote(BaseModel):
+    note: str = Field(max_length=1000)
+
+
+@router.patch("/chats/{chat_id}/messages/{message_id}/note")
+def update_note(chat_id: str, message_id: str, body: MessageNote):
+    with db.cursor(dict_rows=True) as cur:
+        cur.execute(
+            "UPDATE messages SET meta = meta || %s::jsonb "
+            "WHERE id = %s AND chat_id = %s RETURNING *",
+            (json.dumps({"note": body.note}, ensure_ascii=False), message_id, chat_id),
         )
         row = cur.fetchone()
     if row is None:

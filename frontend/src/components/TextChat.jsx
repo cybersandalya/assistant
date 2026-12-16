@@ -8,7 +8,7 @@ const SUGGESTIONS = [
   'Чем точность отличается от полноты?',
 ]
 
-export default function TextChat({ chatId, onChatCreated, onChatTouched }) {
+export default function TextChat({ mode = 'rag', chatId, onChatCreated, onChatTouched }) {
   const [messages, setMessages] = useState([])
   const [loading, setLoading] = useState(false)
   const [loadError, setLoadError] = useState(null)
@@ -82,7 +82,7 @@ export default function TextChat({ chatId, onChatCreated, onChatTouched }) {
         onChatCreated(chat)
       }
 
-      const res = await api.sendChat(question, id)
+      const res = await api.sendChat(question, id, undefined, mode)
 
       if (stillHere(id)) {
         setMessages((m) => m.map((x) => {
@@ -129,10 +129,9 @@ export default function TextChat({ chatId, onChatCreated, onChatTouched }) {
 
         {empty && !loadError && (
           <div className="welcome">
-            <h2>Спросите что-нибудь по базе знаний</h2>
+            <h2>{mode === 'rag' ? 'Спросите что-нибудь по базе знаний' : 'Задайте вопрос модели'}</h2>
             <p className="muted">
-              Ответы строятся только по документам из папки <code>knowledge</code>.
-              Если ответа там нет, ассистент так и скажет.
+              {mode === 'rag' ? 'Ответы по документам базы знаний.' : 'Ответы из знаний модели, без поиска по документам.'}
             </p>
             <div className="suggestions">
               {SUGGESTIONS.map((s) => (
@@ -157,7 +156,7 @@ export default function TextChat({ chatId, onChatCreated, onChatTouched }) {
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={onKeyDown}
-            placeholder="Вопрос по базе знаний…"
+            placeholder={mode === 'rag' ? 'Вопрос по базе знаний…' : 'Вопрос модели…'}
             aria-label="Вопрос"
             maxLength={2000}
           />
